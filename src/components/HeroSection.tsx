@@ -119,7 +119,7 @@ export function HeroSection({ onBuildPlan, onExploreFeatures }: HeroSectionProps
                   </div>
                 </div>
                 <span className="text-xs font-mono text-indigo-200 whitespace-nowrap">
-                  Sample Preview
+                  Workspace Preview
                 </span>
               </div>
 

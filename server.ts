@@ -15,6 +15,44 @@ const PORT = Number(process.env.PORT) || 3000;
 app.use(express.json({ limit: '2mb' }));
 
 const STRATEGY_MODEL = 'gemini-4-hydrogen';
+const FALLBACK_MODEL = 'gemini-3.1-flash-lite';
+
+function isTransientError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes('503') ||
+    msg.includes('UNAVAILABLE') ||
+    msg.includes('high demand') ||
+    msg.includes('429') ||
+    msg.includes('RESOURCE_EXHAUSTED')
+  );
+}
+
+async function generateWithResilience(
+  ai: GoogleGenAI,
+  contents: string,
+  config: Record<string, unknown>
+) {
+  const models = [STRATEGY_MODEL, STRATEGY_MODEL, FALLBACK_MODEL];
+  let lastErr: unknown;
+
+  for (let i = 0; i < models.length; i++) {
+    try {
+      return await ai.models.generateContent({
+        model: models[i],
+        contents,
+        config,
+      });
+    } catch (err) {
+      lastErr = err;
+      if (!isTransientError(err) || i === models.length - 1) {
+        throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 650 * (i + 1)));
+    }
+  }
+  throw lastErr;
+}
 
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -185,15 +223,21 @@ function formatGeminiError(err: unknown): { status: number; message: string; cod
       status: 403,
       code: 'API_KEY_ERROR',
       message:
-        'Your Gemini API key could not be verified. Check your key in Settings > Secrets, or switch to Demo Mode to explore sample output.',
+        'Your Gemini API key could not be verified. Check your key in Settings > Secrets.',
     };
   }
   if (msg.includes('RESOURCE_EXHAUSTED') || msg.includes('429')) {
     return {
       status: 429,
       code: 'RATE_LIMITED',
-      message:
-        'AI request quota reached temporarily. Please wait a moment and try again, or use Demo Mode to preview sample results.',
+      message: 'AI request quota reached temporarily. Please wait a moment and try again.',
+    };
+  }
+  if (msg.includes('503') || msg.includes('UNAVAILABLE') || msg.includes('high demand')) {
+    return {
+      status: 503,
+      code: 'SERVICE_BUSY',
+      message: 'The AI service is briefly experiencing high demand. Please retry in a few seconds.',
     };
   }
   if (msg.includes('NOT_FOUND') || msg.includes('404')) {
@@ -206,7 +250,7 @@ function formatGeminiError(err: unknown): { status: number; message: string; cod
   return {
     status: 500,
     code: 'AI_ERROR',
-    message: msg || 'Failed to generate marketing strategy. Please try again.',
+    message: 'Failed to generate marketing strategy. Please try again.',
   };
 }
 
@@ -259,15 +303,11 @@ Requirements:
 5. Make dailyActionPlan fit realistically inside ${inputs.availableTime}.
 6. Avoid generic fluff; write clear, human, small-business-friendly language.`;
 
-    const response = await ai.models.generateContent({
-      model: STRATEGY_MODEL,
-      contents: prompt,
-      config: {
-        systemInstruction:
-          'You are MarketMate AI, a senior growth strategist for small businesses, startups, home businesses, and creators. Produce concrete, high-clarity, actionable marketing plans tailored to Indian and global SMB contexts with INR budgeting.',
-        responseMimeType: 'application/json',
-        responseSchema: strategyResponseSchema,
-      },
+    const response = await generateWithResilience(ai, prompt, {
+      systemInstruction:
+        'You are MarketMate AI, a senior growth strategist for small businesses, startups, home businesses, and creators. Produce concrete, high-clarity, actionable marketing plans tailored to Indian and global SMB contexts with INR budgeting.',
+      responseMimeType: 'application/json',
+      responseSchema: strategyResponseSchema,
     });
 
     const rawText = (response.text ?? '').trim();
@@ -315,15 +355,11 @@ User's Modification Request:
 
 Return the complete updated JSON object matching the schema, with summaryNote clearly stating which section(s) were updated.`;
 
-    const response = await ai.models.generateContent({
-      model: STRATEGY_MODEL,
-      contents: prompt,
-      config: {
-        systemInstruction:
-          'You are MarketMate AI. Modify only the sections implied by the user request while preserving unaffected sections accurately. Ensure INR budget numbers stay consistent if budget changes.',
-        responseMimeType: 'application/json',
-        responseSchema: strategyResponseSchema,
-      },
+    const response = await generateWithResilience(ai, prompt, {
+      systemInstruction:
+        'You are MarketMate AI. Modify only the sections implied by the user request while preserving unaffected sections accurately. Ensure INR budget numbers stay consistent if budget changes.',
+      responseMimeType: 'application/json',
+      responseSchema: strategyResponseSchema,
     });
 
     const rawText = (response.text ?? '').trim();
@@ -370,14 +406,14 @@ app.post('/api/chat', async (req: Request, res: Response) => {
       .map((m: { role: string; content: string }) => `${m.role === 'user' ? 'User' : 'MarketMate AI'}: ${m.content}`)
       .join('\n\n');
 
-    const response = await ai.models.generateContent({
-      model: STRATEGY_MODEL,
-      contents: `${contextBlock}${planSnippet}\n\nConversation:\n${conversation}\n\nRespond directly as MarketMate AI:`,
-      config: {
+    const response = await generateWithResilience(
+      ai,
+      `${contextBlock}${planSnippet}\n\nConversation:\n${conversation}\n\nRespond directly as MarketMate AI:`,
+      {
         systemInstruction:
           'You are MarketMate AI, a practical, friendly marketing partner for small businesses and creators. Give concise, structured, immediately usable advice, ready-to-paste captions, WhatsApp messages, or INR budget tips. Avoid hype and filler.',
-      },
-    });
+      }
+    );
 
     const reply = (response.text ?? '').trim();
     if (!reply) {

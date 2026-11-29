@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { AlertCircle, Check, MessageSquare, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { buildDemoStrategy, DEFAULT_FORM_INPUTS } from '../data/demoStrategy';
 import {
@@ -53,13 +53,30 @@ const TIME_OPTIONS: AvailableTimeOption[] = [
   '4+ hours per day',
 ];
 
+const EMPTY_FORM_INPUTS: MarketingFormInputs = {
+  businessName: '',
+  businessType: '',
+  productOrService: '',
+  businessLocation: '',
+  businessDescription: '',
+  goals: ['Increase Brand Awareness'],
+  ageGroup: '',
+  gender: '',
+  customerInterests: '',
+  targetMarket: '',
+  budgetPreset: '₹2,500',
+  budgetAmount: 2500,
+  platforms: ['Instagram', 'WhatsApp'],
+  availableTime: '1 hour per day',
+};
+
 export function AssistantWorkspace({
   activeTab,
   onTabChange,
   queuedChatPrompt,
   onConsumeQueuedPrompt,
 }: AssistantWorkspaceProps) {
-  const [inputs, setInputs] = useState<MarketingFormInputs>(DEFAULT_FORM_INPUTS);
+  const [inputs, setInputs] = useState<MarketingFormInputs>(EMPTY_FORM_INPUTS);
   const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
   const [strategy, setStrategy] = useState<MarketingStrategyResult | null>(null);
   const [strategySource, setStrategySource] = useState<'live-ai' | 'demo'>('live-ai');
@@ -68,21 +85,9 @@ export function AssistantWorkspace({
   const [apiError, setApiError] = useState<string | null>(null);
   const [refineError, setRefineError] = useState<string | null>(null);
   const [demoMode, setDemoMode] = useState(false);
-  const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
 
   const resultsRef = useRef<HTMLDivElement | null>(null);
   const audienceRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    fetch('/api/health')
-      .then((res) => res.json())
-      .then((data) => {
-        setAiConfigured(Boolean(data.aiConfigured));
-      })
-      .catch(() => {
-        setAiConfigured(false);
-      });
-  }, []);
 
   const validateForm = (): boolean => {
     const errors: Record<string, string> = {};
@@ -273,22 +278,13 @@ export function AssistantWorkspace({
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            {aiConfigured === false && !demoMode && (
-              <button
-                type="button"
-                onClick={() => setDemoMode(true)}
-                className="text-xs font-semibold text-[#172554] bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-xl px-3.5 py-2.5 transition-colors cursor-pointer"
-              >
-                Enable Demo Mode (No API Key Detected)
-              </button>
-            )}
             {demoMode && (
               <button
                 type="button"
                 onClick={() => setDemoMode(false)}
                 className="text-xs font-semibold text-amber-900 bg-amber-100 border border-amber-300 rounded-xl px-3.5 py-2.5 transition-colors cursor-pointer"
               >
-                Demo Mode Active · Switch to Live AI
+                Demo Mode Active · Switch Back to Live AI
               </button>
             )}
 
@@ -339,7 +335,7 @@ export function AssistantWorkspace({
                     Business &amp; Campaign Brief
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Pre-filled with a realistic example — edit any field or clear to start fresh.
+                    Enter your business details below to generate a live AI marketing strategy.
                   </p>
                 </div>
                 <div className="flex items-center gap-2.5">
@@ -351,27 +347,12 @@ export function AssistantWorkspace({
                     }}
                     className="px-3.5 py-2 text-xs font-semibold text-[#172554] bg-[#F8FAFC] hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    Load Sample Business
+                    Fill Example
                   </button>
                   <button
                     type="button"
                     onClick={() => {
-                      setInputs({
-                        businessName: '',
-                        businessType: '',
-                        productOrService: '',
-                        businessLocation: '',
-                        businessDescription: '',
-                        goals: [],
-                        ageGroup: '',
-                        gender: '',
-                        customerInterests: '',
-                        targetMarket: '',
-                        budgetPreset: '₹2,500',
-                        budgetAmount: 2500,
-                        platforms: [],
-                        availableTime: '1 hour per day',
-                      });
+                      setInputs(EMPTY_FORM_INPUTS);
                       setValidationErrors({});
                     }}
                     className="px-3.5 py-2 text-xs font-semibold text-slate-600 hover:text-[#172554] bg-white hover:bg-slate-50 border border-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
