@@ -5,6 +5,7 @@ import {
   MarketingFormInputs,
   MarketingStrategyResult,
 } from '../types/marketing';
+import { postJson } from '../utils/apiClient';
 
 interface MarketingChatProps {
   inputs: MarketingFormInputs;
@@ -105,19 +106,11 @@ export function MarketingChat({
     }
 
     try {
-      const res = await fetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          messages: nextHistory.map((m) => ({ role: m.role, content: m.content })),
-          inputs,
-          currentStrategy,
-        }),
+      const data = await postJson<{ reply: string }>('/api/chat', {
+        messages: nextHistory.map((m) => ({ role: m.role, content: m.content })),
+        inputs,
+        currentStrategy,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Could not reach AI chat service.');
-      }
 
       const replyMsg: ChatMessage = {
         id: `assistant-${Date.now()}`,
@@ -265,16 +258,17 @@ export function MarketingChat({
         {errorMsg && (
           <div
             role="alert"
-            className="rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-800 space-y-2"
+            className="rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-800 flex items-center justify-between gap-3"
           >
             <p className="font-medium">{errorMsg}</p>
-            {!demoMode && (
+            {hasUserSentMessage && (
               <button
                 type="button"
-                onClick={onEnableDemoMode}
-                className="inline-flex items-center px-3 py-1.5 text-xs font-semibold text-[#172554] bg-white border border-red-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+                disabled={isLoading}
+                onClick={handleRegenerateLast}
+                className="inline-flex items-center px-3 py-1.5 text-xs font-semibold text-white bg-[#172554] hover:bg-[#6366F1] rounded-lg whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
               >
-                Use Demo Mode for Sample Chat
+                Retry
               </button>
             )}
           </div>

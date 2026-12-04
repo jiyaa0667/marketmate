@@ -4,9 +4,11 @@ import {
   Copy,
   Download,
   Edit3,
+  ExternalLink,
   RefreshCw,
   Send,
   Sparkles,
+  UploadCloud,
   Users,
   Wand2,
 } from 'lucide-react';
@@ -23,6 +25,11 @@ interface StrategyResultsProps {
   source: 'live-ai' | 'demo';
   isRefining: boolean;
   refineError: string | null;
+  isSavingDrive: boolean;
+  driveSavedLink: string | null;
+  driveSaveError: string | null;
+  driveConnected: boolean;
+  onSaveToDrive: () => void;
   onRegenerate: () => void;
   onRefine: (instruction: string) => void;
   onUpdateStrategy: (updated: MarketingStrategyResult) => void;
@@ -44,6 +51,11 @@ export function StrategyResults({
   source,
   isRefining,
   refineError,
+  isSavingDrive,
+  driveSavedLink,
+  driveSaveError,
+  driveConnected,
+  onSaveToDrive,
   onRegenerate,
   onRefine,
   onUpdateStrategy,
@@ -206,6 +218,20 @@ export function StrategyResults({
 
           <button
             type="button"
+            disabled={isSavingDrive}
+            onClick={onSaveToDrive}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#172554] bg-indigo-50/80 hover:bg-indigo-100 border border-indigo-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+          >
+            <UploadCloud className="w-3.5 h-3.5 text-[#6366F1]" />
+            {isSavingDrive
+              ? 'Saving to Drive...'
+              : driveConnected
+              ? 'Save to Google Drive'
+              : 'Connect & Save to Drive'}
+          </button>
+
+          <button
+            type="button"
             onClick={handleCopyAll}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#172554] bg-white hover:bg-slate-50 border border-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
@@ -222,6 +248,30 @@ export function StrategyResults({
             )}
           </button>
         </div>
+
+        {driveSavedLink && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-900 flex flex-wrap items-center justify-between gap-2">
+            <span>Strategy saved to your Google Drive as a Google Doc.</span>
+            <a
+              href={driveSavedLink}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 font-semibold underline"
+            >
+              Open in Google Docs
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          </div>
+        )}
+
+        {driveSaveError && (
+          <div
+            role="alert"
+            className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800"
+          >
+            {driveSaveError}
+          </div>
+        )}
 
         {/* Inline Follow-Up Refinement Bar */}
         <div className="pt-3 border-t border-slate-200/80 space-y-2.5">

@@ -6,7 +6,7 @@ import { LandingSections } from './components/LandingSections';
 import { Navbar } from './components/Navbar';
 
 export default function App() {
-  const [assistantTab, setAssistantTab] = useState<'builder' | 'chat'>('builder');
+  const [assistantTab, setAssistantTab] = useState<'builder' | 'chat' | 'drive'>('builder');
   const [queuedChatPrompt, setQueuedChatPrompt] = useState<string | null>(null);
 
   const scrollToSection = (sectionId: string) => {

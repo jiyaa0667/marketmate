@@ -1,20 +1,29 @@
-import { useRef, useState } from 'react';
-import { AlertCircle, Check, MessageSquare, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
+import {
+  AlertCircle,
+  Check,
+  FolderOpen,
+  MessageSquare,
+  SlidersHorizontal,
+  Sparkles,
+} from 'lucide-react';
 import { buildDemoStrategy, DEFAULT_FORM_INPUTS } from '../data/demoStrategy';
 import {
-  AvailableTimeOption,
-  BudgetPreset,
-  MarketingFormInputs,
-  MarketingGoal,
-  MarketingPlatform,
-  MarketingStrategyResult,
-} from '../types/marketing';
+  googleSignIn,
+  initAuth,
+  logout,
+  saveStrategyToDriveDoc,
+} from '../services/googleDrive';
+import { MarketingFormInputs, MarketingGoal, MarketingPlatform, MarketingStrategyResult, AvailableTimeOption, BudgetPreset } from '../types/marketing';
+import { postJson } from '../utils/apiClient';
+import { GoogleDrivePanel } from './GoogleDrivePanel';
 import { MarketingChat } from './MarketingChat';
 import { StrategyResults } from './StrategyResults';
 
 interface AssistantWorkspaceProps {
-  activeTab: 'builder' | 'chat';
-  onTabChange: (tab: 'builder' | 'chat') => void;
+  activeTab: 'builder' | 'chat' | 'drive';
+  onTabChange: (tab: 'builder' | 'chat' | 'drive') => void;
   queuedChatPrompt: string | null;
   onConsumeQueuedPrompt: () => void;
 }
@@ -86,8 +95,83 @@ export function AssistantWorkspace({
   const [refineError, setRefineError] = useState<string | null>(null);
   const [demoMode, setDemoMode] = useState(false);
 
+  const [driveUser, setDriveUser] = useState<User | null>(null);
+  const [driveToken, setDriveToken] = useState<string | null>(null);
+  const [isSigningInDrive, setIsSigningInDrive] = useState(false);
+  const [driveAuthError, setDriveAuthError] = useState<string | null>(null);
+  const [isSavingDrive, setIsSavingDrive] = useState(false);
+  const [driveSavedLink, setDriveSavedLink] = useState<string | null>(null);
+  const [driveSaveError, setDriveSaveError] = useState<string | null>(null);
+  const [importedBriefName, setImportedBriefName] = useState<string | null>(null);
+
   const resultsRef = useRef<HTMLDivElement | null>(null);
   const audienceRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const unsubscribe = initAuth(
+      (user, token) => {
+        setDriveUser(user);
+        setDriveToken(token);
+      },
+      () => {
+        setDriveUser(null);
+        setDriveToken(null);
+      }
+    );
+    return () => unsubscribe();
+  }, []);
+
+  const handleDriveSignIn = async (): Promise<string | null> => {
+    setIsSigningInDrive(true);
+    setDriveAuthError(null);
+    try {
+      const result = await googleSignIn();
+      setDriveUser(result.user);
+      setDriveToken(result.accessToken);
+      return result.accessToken;
+    } catch (err) {
+      setDriveAuthError(
+        err instanceof Error ? err.message : 'Google Sign-In was cancelled or failed.'
+      );
+      return null;
+    } finally {
+      setIsSigningInDrive(false);
+    }
+  };
+
+  const handleDriveSignOut = async () => {
+    await logout();
+    setDriveUser(null);
+    setDriveToken(null);
+    setDriveSavedLink(null);
+  };
+
+  const handleSaveStrategyToDrive = async () => {
+    if (!strategy) return;
+    setDriveSaveError(null);
+    setDriveSavedLink(null);
+
+    let token = driveToken;
+    if (!token) {
+      token = await handleDriveSignIn();
+      if (!token) {
+        setDriveSaveError('Please sign in with Google to save your strategy to Google Drive.');
+        return;
+      }
+    }
+
+    setIsSavingDrive(true);
+    try {
+      const created = await saveStrategyToDriveDoc(token, inputs, strategy);
+      setDriveSavedLink(created.webViewLink || null);
+    } catch (err) {
+      setDriveSaveError(
+        err instanceof Error ? err.message : 'Failed to save strategy to Google Drive.'
+      );
+    } finally {
+      setIsSavingDrive(false);
+    }
+  };
 
   const validateForm = (): boolean => {
     const errors: Record<string, string> = {};
@@ -164,15 +248,10 @@ export function AssistantWorkspace({
     }
 
     try {
-      const res = await fetch('/api/strategy/generate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ inputs }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Failed to generate strategy.');
-      }
+      const data = await postJson<{ strategy: MarketingStrategyResult }>(
+        '/api/strategy/generate',
+        { inputs }
+      );
 
       setStrategy(data.strategy);
       setStrategySource('live-ai');
@@ -240,19 +319,11 @@ export function AssistantWorkspace({
     }
 
     try {
-      const res = await fetch('/api/strategy/refine', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          inputs,
-          currentStrategy: strategy,
-          instruction,
-        }),
+      const data = await postJson<{ strategy: MarketingStrategyResult }>('/api/strategy/refine', {
+        inputs,
+        currentStrategy: strategy,
+        instruction,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Could not update strategy.');
-      }
       setStrategy(data.strategy);
     } catch (err) {
       setRefineError(err instanceof Error ? err.message : 'Unable to apply modification.');
@@ -313,6 +384,18 @@ export function AssistantWorkspace({
                 <MessageSquare className="w-4 h-4" />
                 AI Chat Assistant
               </button>
+              <button
+                type="button"
+                onClick={() => onTabChange('drive')}
+                className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeTab === 'drive'
+                    ? 'bg-white text-[#172554] shadow-xs'
+                    : 'text-slate-600 hover:text-[#172554]'
+                }`}
+              >
+                <FolderOpen className="w-4 h-4" />
+                Google Drive
+              </button>
             </div>
           </div>
         </div>
@@ -335,10 +418,19 @@ export function AssistantWorkspace({
                     Business &amp; Campaign Brief
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Enter your business details below to generate a live AI marketing strategy.
+                    {importedBriefName
+                      ? `Imported brief from Google Drive: ${importedBriefName}`
+                      : 'Enter your business details below to generate a live AI marketing strategy.'}
                   </p>
                 </div>
-                <div className="flex items-center gap-2.5">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => onTabChange('drive')}
+                    className="px-3.5 py-2 text-xs font-semibold text-[#6366F1] bg-indigo-50/70 hover:bg-indigo-100 border border-indigo-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Import from Drive
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -615,7 +707,7 @@ export function AssistantWorkspace({
                       id="budgetAmount"
                       type="number"
                       min={0}
-                      step={100}
+                      step={1}
                       value={inputs.budgetAmount}
                       onChange={(e) =>
                         setInputs({
@@ -689,7 +781,7 @@ export function AssistantWorkspace({
                 </div>
               </div>
 
-              {/* Error Banner (Never masks live AI errors) */}
+              {/* Error Banner */}
               {apiError && (
                 <div
                   role="alert"
@@ -699,17 +791,18 @@ export function AssistantWorkspace({
                     <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
                     <div className="space-y-1">
                       <div className="text-sm font-semibold text-red-900">
-                        Live AI Generation Unavailable
+                        Could Not Complete Live AI Request
                       </div>
                       <p className="text-xs text-red-700">{apiError}</p>
                     </div>
                   </div>
                   <button
                     type="button"
-                    onClick={() => generateStrategy(true)}
-                    className="px-4 py-2 text-xs font-semibold text-[#172554] bg-white hover:bg-slate-50 border border-red-200 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                    disabled={isGenerating}
+                    onClick={() => generateStrategy(false)}
+                    className="px-4 py-2 text-xs font-semibold text-white bg-[#172554] hover:bg-[#6366F1] rounded-lg whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
                   >
-                    Use Demo Mode
+                    Retry
                   </button>
                 </div>
               )}
@@ -758,6 +851,11 @@ export function AssistantWorkspace({
                   source={strategySource}
                   isRefining={isRefining}
                   refineError={refineError}
+                  isSavingDrive={isSavingDrive}
+                  driveSavedLink={driveSavedLink}
+                  driveSaveError={driveSaveError}
+                  driveConnected={Boolean(driveToken)}
+                  onSaveToDrive={handleSaveStrategyToDrive}
                   onRegenerate={() => generateStrategy(demoMode)}
                   onRefine={refineStrategy}
                   onUpdateStrategy={setStrategy}
@@ -768,7 +866,7 @@ export function AssistantWorkspace({
               )}
             </div>
           </div>
-        ) : (
+        ) : activeTab === 'chat' ? (
           /* Workspace Tab 2: AI Marketing Chat */
           <MarketingChat
             inputs={inputs}
@@ -777,6 +875,26 @@ export function AssistantWorkspace({
             externalPrompt={queuedChatPrompt}
             onConsumeExternalPrompt={onConsumeQueuedPrompt}
             onEnableDemoMode={() => setDemoMode(true)}
+          />
+        ) : (
+          /* Workspace Tab 3: Google Drive */
+          <GoogleDrivePanel
+            driveUser={driveUser}
+            driveToken={driveToken}
+            isSigningIn={isSigningInDrive}
+            authError={driveAuthError}
+            currentInputs={inputs}
+            currentStrategy={strategy}
+            onSignIn={handleDriveSignIn}
+            onSignOut={handleDriveSignOut}
+            onImportBrief={(briefText, fileName) => {
+              setInputs((prev) => ({
+                ...prev,
+                businessDescription: briefText,
+              }));
+              setImportedBriefName(fileName);
+              onTabChange('builder');
+            }}
           />
         )}
       </div>

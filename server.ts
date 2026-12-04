@@ -3,7 +3,7 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import type { Schema } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -24,31 +24,67 @@ function isTransientError(err: unknown): boolean {
     msg.includes('UNAVAILABLE') ||
     msg.includes('high demand') ||
     msg.includes('429') ||
-    msg.includes('RESOURCE_EXHAUSTED')
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    msg.includes('MALFORMED_JSON')
   );
+}
+
+function extractAndParseJson(rawText: string): unknown {
+  const cleaned = rawText
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    if (start !== -1 && end > start) {
+      try {
+        return JSON.parse(cleaned.slice(start, end + 1));
+      } catch {
+        throw new Error('MALFORMED_JSON');
+      }
+    }
+    throw new Error('MALFORMED_JSON');
+  }
 }
 
 async function generateWithResilience(
   ai: GoogleGenAI,
   contents: string,
-  config: Record<string, unknown>
-) {
-  const models = [STRATEGY_MODEL, STRATEGY_MODEL, FALLBACK_MODEL];
+  config: Record<string, unknown>,
+  expectJson = false
+): Promise<{ text: string; json?: unknown }> {
+  const models = [STRATEGY_MODEL, FALLBACK_MODEL, STRATEGY_MODEL];
   let lastErr: unknown;
 
   for (let i = 0; i < models.length; i++) {
     try {
-      return await ai.models.generateContent({
+      const response = await ai.models.generateContent({
         model: models[i],
         contents,
-        config,
+        config: {
+          ...config,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
       });
+      const rawText = (response.text ?? '').trim();
+      if (!rawText) {
+        throw new Error('MALFORMED_JSON');
+      }
+      if (expectJson) {
+        const parsed = extractAndParseJson(rawText);
+        return { text: rawText, json: parsed };
+      }
+      return { text: rawText };
     } catch (err) {
       lastErr = err;
       if (!isTransientError(err) || i === models.length - 1) {
         throw err;
       }
-      await new Promise((resolve) => setTimeout(resolve, 650 * (i + 1)));
+      await new Promise((resolve) => setTimeout(resolve, 500 * (i + 1)));
     }
   }
   throw lastErr;
@@ -303,20 +339,19 @@ Requirements:
 5. Make dailyActionPlan fit realistically inside ${inputs.availableTime}.
 6. Avoid generic fluff; write clear, human, small-business-friendly language.`;
 
-    const response = await generateWithResilience(ai, prompt, {
-      systemInstruction:
-        'You are MarketMate AI, a senior growth strategist for small businesses, startups, home businesses, and creators. Produce concrete, high-clarity, actionable marketing plans tailored to Indian and global SMB contexts with INR budgeting.',
-      responseMimeType: 'application/json',
-      responseSchema: strategyResponseSchema,
-    });
+    const result = await generateWithResilience(
+      ai,
+      prompt,
+      {
+        systemInstruction:
+          'You are MarketMate AI, a senior growth strategist for small businesses, startups, home businesses, and creators. Produce concrete, high-clarity, actionable marketing plans tailored to Indian and global SMB contexts with INR budgeting.',
+        responseMimeType: 'application/json',
+        responseSchema: strategyResponseSchema,
+      },
+      true
+    );
 
-    const rawText = (response.text ?? '').trim();
-    if (!rawText) {
-      throw new Error('Empty response received from AI model.');
-    }
-
-    const strategy = JSON.parse(rawText);
-    res.json({ strategy, source: 'live-ai' });
+    res.json({ strategy: result.json, source: 'live-ai' });
   } catch (err) {
     const formatted = formatGeminiError(err);
     res.status(formatted.status).json({ error: formatted.message, code: formatted.code });
@@ -355,20 +390,19 @@ User's Modification Request:
 
 Return the complete updated JSON object matching the schema, with summaryNote clearly stating which section(s) were updated.`;
 
-    const response = await generateWithResilience(ai, prompt, {
-      systemInstruction:
-        'You are MarketMate AI. Modify only the sections implied by the user request while preserving unaffected sections accurately. Ensure INR budget numbers stay consistent if budget changes.',
-      responseMimeType: 'application/json',
-      responseSchema: strategyResponseSchema,
-    });
+    const result = await generateWithResilience(
+      ai,
+      prompt,
+      {
+        systemInstruction:
+          'You are MarketMate AI. Modify only the sections implied by the user request while preserving unaffected sections accurately. Ensure INR budget numbers stay consistent if budget changes.',
+        responseMimeType: 'application/json',
+        responseSchema: strategyResponseSchema,
+      },
+      true
+    );
 
-    const rawText = (response.text ?? '').trim();
-    if (!rawText) {
-      throw new Error('Empty response received from AI model.');
-    }
-
-    const strategy = JSON.parse(rawText);
-    res.json({ strategy, source: 'live-ai' });
+    res.json({ strategy: result.json, source: 'live-ai' });
   } catch (err) {
     const formatted = formatGeminiError(err);
     res.status(formatted.status).json({ error: formatted.message, code: formatted.code });
@@ -406,25 +440,25 @@ app.post('/api/chat', async (req: Request, res: Response) => {
       .map((m: { role: string; content: string }) => `${m.role === 'user' ? 'User' : 'MarketMate AI'}: ${m.content}`)
       .join('\n\n');
 
-    const response = await generateWithResilience(
+    const result = await generateWithResilience(
       ai,
       `${contextBlock}${planSnippet}\n\nConversation:\n${conversation}\n\nRespond directly as MarketMate AI:`,
       {
         systemInstruction:
           'You are MarketMate AI, a practical, friendly marketing partner for small businesses and creators. Give concise, structured, immediately usable advice, ready-to-paste captions, WhatsApp messages, or INR budget tips. Avoid hype and filler.',
-      }
+      },
+      false
     );
 
-    const reply = (response.text ?? '').trim();
-    if (!reply) {
-      throw new Error('Empty chat response from AI model.');
-    }
-
-    res.json({ reply, source: 'live-ai' });
+    res.json({ reply: result.text, source: 'live-ai' });
   } catch (err) {
     const formatted = formatGeminiError(err);
     res.status(formatted.status).json({ error: formatted.message, code: formatted.code });
   }
+});
+
+app.use('/api', (_req: Request, res: Response) => {
+  res.status(404).json({ error: 'API endpoint not found.' });
 });
 
 async function startServer() {
