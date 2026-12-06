@@ -11,9 +11,10 @@ interface MarketingChatProps {
   inputs: MarketingFormInputs;
   currentStrategy: MarketingStrategyResult | null;
   demoMode: boolean;
+  messages: ChatMessage[];
+  onMessagesChange: (next: ChatMessage[]) => void;
   externalPrompt?: string | null;
   onConsumeExternalPrompt?: () => void;
-  onEnableDemoMode: () => void;
 }
 
 const SUGGESTED_PROMPTS = [
@@ -49,29 +50,31 @@ export function MarketingChat({
   inputs,
   currentStrategy,
   demoMode,
+  messages,
+  onMessagesChange,
   externalPrompt,
   onConsumeExternalPrompt,
-  onEnableDemoMode,
 }: MarketingChatProps) {
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      id: 'welcome',
-      role: 'assistant',
-      content: `Hi! I'm MarketMate AI, your personal marketing partner. Ask me to write captions, refine your target audience, plan a launch campaign, or optimise your INR budget for ${inputs.businessName || 'your business'}.`,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    },
-  ]);
   const [inputText, setInputText] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
+  const welcomeMessage: ChatMessage = {
+    id: 'welcome',
+    role: 'assistant',
+    content: `Hi! I'm MarketMate AI, your personal marketing partner. Ask me to write captions, refine your target audience, plan a launch campaign, or optimise your INR budget for ${inputs.businessName || 'your business'}.`,
+    timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+  };
+
+  const renderedMessages = messages.length > 0 ? messages : [welcomeMessage];
+
   useEffect(() => {
     if (listRef.current) {
       listRef.current.scrollTop = listRef.current.scrollHeight;
     }
-  }, [messages, isLoading]);
+  }, [renderedMessages.length, isLoading]);
 
   const sendMessage = async (text: string, baseMessages?: ChatMessage[]) => {
     const trimmed = text.trim();
@@ -85,8 +88,8 @@ export function MarketingChat({
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
 
-    const nextHistory = [...(baseMessages ?? messages), userMsg];
-    setMessages(nextHistory);
+    const nextHistory = [...(baseMessages ?? renderedMessages), userMsg];
+    onMessagesChange(nextHistory);
     setInputText('');
     setIsLoading(true);
 
@@ -99,7 +102,7 @@ export function MarketingChat({
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           isDemo: true,
         };
-        setMessages((prev) => [...prev, replyMsg]);
+        onMessagesChange([...nextHistory, replyMsg]);
         setIsLoading(false);
       }, 450);
       return;
@@ -118,7 +121,7 @@ export function MarketingChat({
         content: data.reply,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
-      setMessages((prev) => [...prev, replyMsg]);
+      onMessagesChange([...nextHistory, replyMsg]);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to get AI response.');
     } finally {
@@ -136,11 +139,11 @@ export function MarketingChat({
   }, [externalPrompt]);
 
   const handleRegenerateLast = () => {
-    const lastUserIdx = [...messages].reverse().findIndex((m) => m.role === 'user');
+    const lastUserIdx = [...renderedMessages].reverse().findIndex((m) => m.role === 'user');
     if (lastUserIdx === -1) return;
-    const actualIdx = messages.length - 1 - lastUserIdx;
-    const lastUserMessage = messages[actualIdx];
-    const trimmedHistory = messages.slice(0, actualIdx);
+    const actualIdx = renderedMessages.length - 1 - lastUserIdx;
+    const lastUserMessage = renderedMessages[actualIdx];
+    const trimmedHistory = renderedMessages.slice(0, actualIdx);
     sendMessage(lastUserMessage.content, trimmedHistory);
   };
 
@@ -154,7 +157,7 @@ export function MarketingChat({
     }
   };
 
-  const hasUserSentMessage = messages.some((m) => m.role === 'user');
+  const hasUserSentMessage = renderedMessages.some((m) => m.role === 'user');
 
   return (
     <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden flex flex-col h-[640px]">
@@ -172,21 +175,31 @@ export function MarketingChat({
         </div>
 
         {hasUserSentMessage && (
-          <button
-            type="button"
-            disabled={isLoading}
-            onClick={handleRegenerateLast}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#172554] bg-white hover:bg-slate-50 border border-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-            Regenerate response
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={isLoading}
+              onClick={() => onMessagesChange([])}
+              className="px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-[#172554] bg-white hover:bg-slate-50 border border-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+            >
+              Clear Chat
+            </button>
+            <button
+              type="button"
+              disabled={isLoading}
+              onClick={handleRegenerateLast}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#172554] bg-white hover:bg-slate-50 border border-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+              Regenerate response
+            </button>
+          </div>
         )}
       </div>
 
       {/* Messages Feed */}
       <div ref={listRef} className="flex-1 overflow-y-auto p-6 space-y-5 bg-white">
-        {messages.map((msg) => (
+        {renderedMessages.map((msg) => (
           <div
             key={msg.id}
             className={`flex gap-3 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}

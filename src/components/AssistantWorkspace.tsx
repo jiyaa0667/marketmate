@@ -2,82 +2,46 @@ import { useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   AlertCircle,
-  Check,
+  Building2,
+  CheckCircle2,
   FolderOpen,
   MessageSquare,
+  Pencil,
   SlidersHorizontal,
   Sparkles,
 } from 'lucide-react';
-import { buildDemoStrategy, DEFAULT_FORM_INPUTS } from '../data/demoStrategy';
+import { buildDemoStrategy } from '../data/demoStrategy';
 import {
   googleSignIn,
   initAuth,
   logout,
   saveStrategyToDriveDoc,
 } from '../services/googleDrive';
-import { MarketingFormInputs, MarketingGoal, MarketingPlatform, MarketingStrategyResult, AvailableTimeOption, BudgetPreset } from '../types/marketing';
+import {
+  ChatMessage,
+  MarketingFormInputs,
+  MarketingStrategyResult,
+} from '../types/marketing';
 import { postJson } from '../utils/apiClient';
+import {
+  clearWorkspaceState,
+  EMPTY_PROFILE_INPUTS,
+  loadWorkspaceState,
+  saveWorkspaceState,
+} from '../utils/workspaceStorage';
+import { BusinessProfileForm } from './BusinessProfileForm';
 import { GoogleDrivePanel } from './GoogleDrivePanel';
 import { MarketingChat } from './MarketingChat';
 import { StrategyResults } from './StrategyResults';
 
+export type WorkspaceTab = 'builder' | 'profile' | 'chat' | 'drive';
+
 interface AssistantWorkspaceProps {
-  activeTab: 'builder' | 'chat' | 'drive';
-  onTabChange: (tab: 'builder' | 'chat' | 'drive') => void;
+  activeTab: WorkspaceTab;
+  onTabChange: (tab: WorkspaceTab) => void;
   queuedChatPrompt: string | null;
   onConsumeQueuedPrompt: () => void;
 }
-
-const GOAL_OPTIONS: MarketingGoal[] = [
-  'Increase Brand Awareness',
-  'Get First 50 Customers',
-  'Increase Sales',
-  'Generate Leads',
-  'Increase Social Media Engagement',
-  'Launch a New Product',
-];
-
-const PLATFORM_OPTIONS: MarketingPlatform[] = [
-  'Instagram',
-  'WhatsApp',
-  'Facebook',
-  'YouTube',
-  'LinkedIn',
-  'Pinterest',
-];
-
-const BUDGET_PRESETS: { label: BudgetPreset; value: number }[] = [
-  { label: '₹0 – Free Marketing', value: 0 },
-  { label: '₹1,000', value: 1000 },
-  { label: '₹2,500', value: 2500 },
-  { label: '₹5,000', value: 5000 },
-  { label: '₹10,000+', value: 10000 },
-  { label: 'Custom Budget', value: 3000 },
-];
-
-const TIME_OPTIONS: AvailableTimeOption[] = [
-  '30 minutes per day',
-  '1 hour per day',
-  '2 hours per day',
-  '4+ hours per day',
-];
-
-const EMPTY_FORM_INPUTS: MarketingFormInputs = {
-  businessName: '',
-  businessType: '',
-  productOrService: '',
-  businessLocation: '',
-  businessDescription: '',
-  goals: ['Increase Brand Awareness'],
-  ageGroup: '',
-  gender: '',
-  customerInterests: '',
-  targetMarket: '',
-  budgetPreset: '₹2,500',
-  budgetAmount: 2500,
-  platforms: ['Instagram', 'WhatsApp'],
-  availableTime: '1 hour per day',
-};
 
 export function AssistantWorkspace({
   activeTab,
@@ -85,15 +49,34 @@ export function AssistantWorkspace({
   queuedChatPrompt,
   onConsumeQueuedPrompt,
 }: AssistantWorkspaceProps) {
-  const [inputs, setInputs] = useState<MarketingFormInputs>(EMPTY_FORM_INPUTS);
-  const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
-  const [strategy, setStrategy] = useState<MarketingStrategyResult | null>(null);
-  const [strategySource, setStrategySource] = useState<'live-ai' | 'demo'>('live-ai');
+  const initialStateRef = useRef(loadWorkspaceState());
+
+  const [hasSavedProfile, setHasSavedProfile] = useState<boolean>(
+    initialStateRef.current.hasSavedProfile
+  );
+  const [inputs, setInputs] = useState<MarketingFormInputs>(initialStateRef.current.profile);
+  const [profileUpdatedAt, setProfileUpdatedAt] = useState<string | null>(
+    initialStateRef.current.profileUpdatedAt
+  );
+  const [strategy, setStrategy] = useState<MarketingStrategyResult | null>(
+    initialStateRef.current.strategy
+  );
+  const [strategySource, setStrategySource] = useState<'live-ai' | 'demo'>(
+    initialStateRef.current.strategySource
+  );
+  const [strategyUpdatedAt, setStrategyUpdatedAt] = useState<string | null>(
+    initialStateRef.current.strategyUpdatedAt
+  );
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>(
+    initialStateRef.current.chatMessages
+  );
+
   const [isGenerating, setIsGenerating] = useState(false);
   const [isRefining, setIsRefining] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
   const [refineError, setRefineError] = useState<string | null>(null);
   const [demoMode, setDemoMode] = useState(false);
+  const [profileNotice, setProfileNotice] = useState<string | null>(null);
 
   const [driveUser, setDriveUser] = useState<User | null>(null);
   const [driveToken, setDriveToken] = useState<string | null>(null);
@@ -106,6 +89,27 @@ export function AssistantWorkspace({
 
   const resultsRef = useRef<HTMLDivElement | null>(null);
   const audienceRef = useRef<HTMLDivElement | null>(null);
+
+  // Automatically persist workspace profile, strategy, and chat across visits
+  useEffect(() => {
+    saveWorkspaceState({
+      hasSavedProfile,
+      profile: inputs,
+      profileUpdatedAt,
+      strategy,
+      strategySource,
+      strategyUpdatedAt,
+      chatMessages,
+    });
+  }, [
+    hasSavedProfile,
+    inputs,
+    profileUpdatedAt,
+    strategy,
+    strategySource,
+    strategyUpdatedAt,
+    chatMessages,
+  ]);
 
   useEffect(() => {
     const unsubscribe = initAuth(
@@ -173,73 +177,24 @@ export function AssistantWorkspace({
     }
   };
 
-  const validateForm = (): boolean => {
-    const errors: Record<string, string> = {};
-    if (!inputs.businessName.trim()) errors.businessName = 'Please enter your business name.';
-    if (!inputs.businessType.trim()) errors.businessType = 'Please specify your business type.';
-    if (!inputs.productOrService.trim())
-      errors.productOrService = 'Describe what product or service you offer.';
-    if (!inputs.businessLocation.trim())
-      errors.businessLocation = 'Enter your city, region, or online focus.';
-    if (!inputs.businessDescription.trim())
-      errors.businessDescription = 'Add a brief description of your business.';
-    if (inputs.goals.length === 0) errors.goals = 'Select at least one marketing goal.';
-    if (!inputs.ageGroup.trim()) errors.ageGroup = 'Specify a target age range.';
-    if (!inputs.customerInterests.trim())
-      errors.customerInterests = 'Add 2–3 customer interests.';
-    if (!inputs.targetMarket.trim()) errors.targetMarket = 'Specify your target market location.';
-    if (inputs.platforms.length === 0)
-      errors.platforms = 'Select at least one marketing platform.';
-    if (inputs.budgetAmount < 0 || Number.isNaN(inputs.budgetAmount))
-      errors.budgetAmount = 'Enter a valid budget amount in INR.';
-
-    setValidationErrors(errors);
-    return Object.keys(errors).length === 0;
-  };
-
-  const toggleGoal = (goal: MarketingGoal) => {
-    setInputs((prev) => {
-      const exists = prev.goals.includes(goal);
-      return {
-        ...prev,
-        goals: exists ? prev.goals.filter((g) => g !== goal) : [...prev.goals, goal],
-      };
-    });
-  };
-
-  const togglePlatform = (platform: MarketingPlatform) => {
-    setInputs((prev) => {
-      const exists = prev.platforms.includes(platform);
-      return {
-        ...prev,
-        platforms: exists
-          ? prev.platforms.filter((p) => p !== platform)
-          : [...prev.platforms, platform],
-      };
-    });
-  };
-
-  const handleBudgetPreset = (preset: BudgetPreset, value: number) => {
-    setInputs((prev) => ({
-      ...prev,
-      budgetPreset: preset,
-      budgetAmount: preset === 'Custom Budget' ? prev.budgetAmount || value : value,
-    }));
-  };
-
-  const generateStrategy = async (forceDemo = false) => {
-    if (!validateForm()) return;
-
+  const generateStrategy = async (forceDemo = false, switchToStrategyTab = false) => {
     setApiError(null);
     setRefineError(null);
+    setProfileNotice(null);
     setIsGenerating(true);
+
+    const now = new Date().toISOString();
+    setHasSavedProfile(true);
+    setProfileUpdatedAt(now);
 
     if (forceDemo || demoMode) {
       setTimeout(() => {
         setStrategy(buildDemoStrategy(inputs));
         setStrategySource('demo');
+        setStrategyUpdatedAt(new Date().toISOString());
         setDemoMode(true);
         setIsGenerating(false);
+        if (switchToStrategyTab) onTabChange('builder');
         setTimeout(() => {
           resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }, 80);
@@ -255,6 +210,8 @@ export function AssistantWorkspace({
 
       setStrategy(data.strategy);
       setStrategySource('live-ai');
+      setStrategyUpdatedAt(new Date().toISOString());
+      if (switchToStrategyTab) onTabChange('builder');
       setTimeout(() => {
         resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }, 80);
@@ -311,8 +268,9 @@ export function AssistantWorkspace({
             caption: `Elevated & customer-focused: ${row.caption}`,
           }));
         }
-        regenerated.summaryNote = `Demo Mode Update applied for "${instruction}". Connect GEMINI_API_KEY for full AI section-targeted rewrites.`;
+        regenerated.summaryNote = `Demo Mode Update applied for "${instruction}".`;
         setStrategy(regenerated);
+        setStrategyUpdatedAt(new Date().toISOString());
         setIsRefining(false);
       }, 400);
       return;
@@ -325,6 +283,7 @@ export function AssistantWorkspace({
         instruction,
       });
       setStrategy(data.strategy);
+      setStrategyUpdatedAt(new Date().toISOString());
     } catch (err) {
       setRefineError(err instanceof Error ? err.message : 'Unable to apply modification.');
     } finally {
@@ -332,19 +291,53 @@ export function AssistantWorkspace({
     }
   };
 
+  const handleSaveProfileOnly = () => {
+    const now = new Date().toISOString();
+    setHasSavedProfile(true);
+    setProfileUpdatedAt(now);
+    setProfileNotice(
+      'Business profile saved automatically. You will not need to re-enter these details again.'
+    );
+  };
+
+  const handleResetWorkspace = () => {
+    clearWorkspaceState();
+    setHasSavedProfile(false);
+    setInputs(EMPTY_PROFILE_INPUTS);
+    setProfileUpdatedAt(null);
+    setStrategy(null);
+    setStrategyUpdatedAt(null);
+    setChatMessages([]);
+    setApiError(null);
+    setRefineError(null);
+    setProfileNotice(null);
+    setImportedBriefName(null);
+    onTabChange('builder');
+  };
+
+  const handleJumpToAudienceInProfile = () => {
+    onTabChange('profile');
+    setTimeout(() => {
+      audienceRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 80);
+  };
+
   return (
     <section id="ai-assistant" className="py-16 lg:py-24 bg-[#F8FAFC]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
-        {/* Section Heading & Mode Tabs */}
+        {/* Section Heading & Workspace Tabs */}
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
           <div className="max-w-2xl space-y-2.5">
             <p className="text-sm font-semibold text-[#6366F1]">AI Marketing Assistant</p>
             <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-[#172554] [text-wrap:balance]">
-              Build Your Personalised Marketing Strategy.
+              {hasSavedProfile && inputs.businessName
+                ? `${inputs.businessName} · Marketing Workspace`
+                : 'Build Your Personalised Marketing Strategy.'}
             </h2>
             <p className="text-base text-slate-600">
-              Complete your business profile below or chat directly with MarketMate AI for custom
-              captions, audience targeting, and campaign ideas.
+              {hasSavedProfile
+                ? 'Your business details are saved automatically. Generate plans, refine captions, or chat with AI anytime—make profile changes only in Business Profile.'
+                : 'Enter your business details once to generate your strategy. Future updates live separately in Business Profile.'}
             </p>
           </div>
 
@@ -359,7 +352,7 @@ export function AssistantWorkspace({
               </button>
             )}
 
-            <div className="inline-flex items-center p-1 bg-slate-200/70 rounded-xl">
+            <div className="inline-flex flex-wrap items-center p-1 bg-slate-200/70 rounded-xl">
               <button
                 type="button"
                 onClick={() => onTabChange('builder')}
@@ -370,7 +363,19 @@ export function AssistantWorkspace({
                 }`}
               >
                 <SlidersHorizontal className="w-4 h-4" />
-                Strategy Builder
+                Strategy &amp; Plan
+              </button>
+              <button
+                type="button"
+                onClick={() => onTabChange('profile')}
+                className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeTab === 'profile'
+                    ? 'bg-white text-[#172554] shadow-xs'
+                    : 'text-slate-600 hover:text-[#172554]'
+                }`}
+              >
+                <Building2 className="w-4 h-4" />
+                Business Profile
               </button>
               <button
                 type="button"
@@ -400,433 +405,136 @@ export function AssistantWorkspace({
           </div>
         </div>
 
-        {/* Workspace Tab 1: Strategy Builder Form + Dynamic Output */}
-        {activeTab === 'builder' ? (
-          <div className="space-y-10">
-            <form
-              noValidate
-              onSubmit={(e) => {
-                e.preventDefault();
-                generateStrategy(false);
-              }}
-              className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 space-y-8"
-            >
-              {/* Form Header */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-200/80">
-                <div>
-                  <h3 className="font-display text-lg font-bold text-[#172554]">
-                    Business &amp; Campaign Brief
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    {importedBriefName
-                      ? `Imported brief from Google Drive: ${importedBriefName}`
-                      : 'Enter your business details below to generate a live AI marketing strategy.'}
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => onTabChange('drive')}
-                    className="px-3.5 py-2 text-xs font-semibold text-[#6366F1] bg-indigo-50/70 hover:bg-indigo-100 border border-indigo-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    Import from Drive
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setInputs(DEFAULT_FORM_INPUTS);
-                      setValidationErrors({});
-                    }}
-                    className="px-3.5 py-2 text-xs font-semibold text-[#172554] bg-[#F8FAFC] hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    Fill Example
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setInputs(EMPTY_FORM_INPUTS);
-                      setValidationErrors({});
-                    }}
-                    className="px-3.5 py-2 text-xs font-semibold text-slate-600 hover:text-[#172554] bg-white hover:bg-slate-50 border border-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    Clear Form
-                  </button>
-                </div>
-              </div>
-
-              {/* A. Business Information */}
-              <div className="space-y-4">
-                <h4 className="font-display text-base font-bold text-[#172554]">
-                  A. Business Information
-                </h4>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+        {/* Tab 1: Strategy & Plan (One-time setup OR Automated Saved Workspace) */}
+        {activeTab === 'builder' && (
+          <div className="space-y-8">
+            {!hasSavedProfile ? (
+              <BusinessProfileForm
+                mode="onboarding"
+                inputs={inputs}
+                onChange={setInputs}
+                isBusy={isGenerating}
+                apiError={apiError}
+                importedBriefName={importedBriefName}
+                onOpenDriveImport={() => onTabChange('drive')}
+                onSubmitGenerate={() => generateStrategy(false, false)}
+              />
+            ) : (
+              <>
+                {/* Compact Saved Business Profile Bar (No need to re-enter details!) */}
+                <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
                   <div className="space-y-1.5">
-                    <label htmlFor="businessName" className="block text-sm font-medium text-[#1E293B]">
-                      Business Name
-                    </label>
-                    <input
-                      id="businessName"
-                      type="text"
-                      value={inputs.businessName}
-                      onChange={(e) => setInputs({ ...inputs, businessName: e.target.value })}
-                      placeholder="e.g., Kora Botanics"
-                      className="w-full rounded-xl border border-slate-200 bg-[#F8FAFC] px-4 py-2.5 text-sm text-[#1E293B] focus:outline-none focus:ring-2 focus:ring-[#6366F1] focus:bg-white"
-                    />
-                    {validationErrors.businessName && (
-                      <p className="text-xs text-red-600">{validationErrors.businessName}</p>
-                    )}
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label htmlFor="businessType" className="block text-sm font-medium text-[#1E293B]">
-                      Business Type
-                    </label>
-                    <input
-                      id="businessType"
-                      type="text"
-                      value={inputs.businessType}
-                      onChange={(e) => setInputs({ ...inputs, businessType: e.target.value })}
-                      placeholder="e.g., Home Bakery, D2C Skincare, Coaching Studio"
-                      className="w-full rounded-xl border border-slate-200 bg-[#F8FAFC] px-4 py-2.5 text-sm text-[#1E293B] focus:outline-none focus:ring-2 focus:ring-[#6366F1] focus:bg-white"
-                    />
-                    {validationErrors.businessType && (
-                      <p className="text-xs text-red-600">{validationErrors.businessType}</p>
-                    )}
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="productOrService"
-                      className="block text-sm font-medium text-[#1E293B]"
-                    >
-                      Product or Service
-                    </label>
-                    <input
-                      id="productOrService"
-                      type="text"
-                      value={inputs.productOrService}
-                      onChange={(e) => setInputs({ ...inputs, productOrService: e.target.value })}
-                      placeholder="e.g., Custom wedding cakes, cold-pressed oils, UI design"
-                      className="w-full rounded-xl border border-slate-200 bg-[#F8FAFC] px-4 py-2.5 text-sm text-[#1E293B] focus:outline-none focus:ring-2 focus:ring-[#6366F1] focus:bg-white"
-                    />
-                    {validationErrors.productOrService && (
-                      <p className="text-xs text-red-600">{validationErrors.productOrService}</p>
-                    )}
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="businessLocation"
-                      className="block text-sm font-medium text-[#1E293B]"
-                    >
-                      Business Location
-                    </label>
-                    <input
-                      id="businessLocation"
-                      type="text"
-                      value={inputs.businessLocation}
-                      onChange={(e) => setInputs({ ...inputs, businessLocation: e.target.value })}
-                      placeholder="e.g., Bengaluru, Mumbai, Pune, Pan-India"
-                      className="w-full rounded-xl border border-slate-200 bg-[#F8FAFC] px-4 py-2.5 text-sm text-[#1E293B] focus:outline-none focus:ring-2 focus:ring-[#6366F1] focus:bg-white"
-                    />
-                    {validationErrors.businessLocation && (
-                      <p className="text-xs text-red-600">{validationErrors.businessLocation}</p>
-                    )}
-                  </div>
-
-                  <div className="md:col-span-2 space-y-1.5">
-                    <label
-                      htmlFor="businessDescription"
-                      className="block text-sm font-medium text-[#1E293B]"
-                    >
-                      Business Description
-                    </label>
-                    <textarea
-                      id="businessDescription"
-                      rows={3}
-                      value={inputs.businessDescription}
-                      onChange={(e) =>
-                        setInputs({ ...inputs, businessDescription: e.target.value })
-                      }
-                      placeholder="Briefly describe what makes your product or service special..."
-                      className="w-full rounded-xl border border-slate-200 bg-[#F8FAFC] px-4 py-2.5 text-sm text-[#1E293B] focus:outline-none focus:ring-2 focus:ring-[#6366F1] focus:bg-white"
-                    />
-                    {validationErrors.businessDescription && (
-                      <p className="text-xs text-red-600">{validationErrors.businessDescription}</p>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* B. Marketing Goals */}
-              <div className="space-y-3 pt-4 border-t border-slate-200/80">
-                <div className="flex items-center justify-between">
-                  <h4 className="font-display text-base font-bold text-[#172554]">
-                    B. Marketing Goals
-                  </h4>
-                  <span className="text-xs text-slate-500">Select one or more</span>
-                </div>
-                <div className="flex flex-wrap gap-2.5">
-                  {GOAL_OPTIONS.map((goal) => {
-                    const selected = inputs.goals.includes(goal);
-                    return (
-                      <button
-                        key={goal}
-                        type="button"
-                        onClick={() => toggleGoal(goal)}
-                        className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-xl border transition-colors cursor-pointer ${
-                          selected
-                            ? 'bg-[#172554] text-white border-[#172554]'
-                            : 'bg-[#F8FAFC] text-[#1E293B] border-slate-200 hover:border-[#6366F1]'
-                        }`}
-                      >
-                        {selected && <Check className="w-3.5 h-3.5 text-[#8B8CF6]" />}
-                        {goal}
-                      </button>
-                    );
-                  })}
-                </div>
-                {validationErrors.goals && (
-                  <p className="text-xs text-red-600">{validationErrors.goals}</p>
-                )}
-              </div>
-
-              {/* C. Target Audience */}
-              <div ref={audienceRef} className="space-y-4 pt-4 border-t border-slate-200/80">
-                <h4 className="font-display text-base font-bold text-[#172554]">
-                  C. Target Audience
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-                  <div className="space-y-1.5">
-                    <label htmlFor="ageGroup" className="block text-sm font-medium text-[#1E293B]">
-                      Age Group
-                    </label>
-                    <input
-                      id="ageGroup"
-                      type="text"
-                      value={inputs.ageGroup}
-                      onChange={(e) => setInputs({ ...inputs, ageGroup: e.target.value })}
-                      placeholder="e.g., 22–38"
-                      className="w-full rounded-xl border border-slate-200 bg-[#F8FAFC] px-4 py-2.5 text-sm text-[#1E293B] focus:outline-none focus:ring-2 focus:ring-[#6366F1] focus:bg-white"
-                    />
-                    {validationErrors.ageGroup && (
-                      <p className="text-xs text-red-600">{validationErrors.ageGroup}</p>
-                    )}
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label htmlFor="gender" className="block text-sm font-medium text-[#1E293B]">
-                      Gender (optional)
-                    </label>
-                    <input
-                      id="gender"
-                      type="text"
-                      value={inputs.gender}
-                      onChange={(e) => setInputs({ ...inputs, gender: e.target.value })}
-                      placeholder="e.g., All, Women, Men"
-                      className="w-full rounded-xl border border-slate-200 bg-[#F8FAFC] px-4 py-2.5 text-sm text-[#1E293B] focus:outline-none focus:ring-2 focus:ring-[#6366F1] focus:bg-white"
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="customerInterests"
-                      className="block text-sm font-medium text-[#1E293B]"
-                    >
-                      Customer Interests
-                    </label>
-                    <input
-                      id="customerInterests"
-                      type="text"
-                      value={inputs.customerInterests}
-                      onChange={(e) => setInputs({ ...inputs, customerInterests: e.target.value })}
-                      placeholder="e.g., Organic food, fitness, gifting"
-                      className="w-full rounded-xl border border-slate-200 bg-[#F8FAFC] px-4 py-2.5 text-sm text-[#1E293B] focus:outline-none focus:ring-2 focus:ring-[#6366F1] focus:bg-white"
-                    />
-                    {validationErrors.customerInterests && (
-                      <p className="text-xs text-red-600">{validationErrors.customerInterests}</p>
-                    )}
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="targetMarket"
-                      className="block text-sm font-medium text-[#1E293B]"
-                    >
-                      Location / Target Market
-                    </label>
-                    <input
-                      id="targetMarket"
-                      type="text"
-                      value={inputs.targetMarket}
-                      onChange={(e) => setInputs({ ...inputs, targetMarket: e.target.value })}
-                      placeholder="e.g., Tier-1 Indian Cities"
-                      className="w-full rounded-xl border border-slate-200 bg-[#F8FAFC] px-4 py-2.5 text-sm text-[#1E293B] focus:outline-none focus:ring-2 focus:ring-[#6366F1] focus:bg-white"
-                    />
-                    {validationErrors.targetMarket && (
-                      <p className="text-xs text-red-600">{validationErrors.targetMarket}</p>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* D. Marketing Budget + E. Platforms + F. Available Time */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 pt-4 border-t border-slate-200/80">
-                {/* D. Budget */}
-                <div className="lg:col-span-5 space-y-3">
-                  <h4 className="font-display text-base font-bold text-[#172554]">
-                    D. Marketing Budget (INR ₹)
-                  </h4>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                    {BUDGET_PRESETS.map((preset) => {
-                      const active = inputs.budgetPreset === preset.label;
-                      return (
-                        <button
-                          key={preset.label}
-                          type="button"
-                          onClick={() => handleBudgetPreset(preset.label, preset.value)}
-                          className={`px-3 py-2 text-xs font-semibold rounded-xl border transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-[#6366F1] text-white border-[#6366F1]'
-                              : 'bg-[#F8FAFC] text-[#1E293B] border-slate-200 hover:border-[#6366F1]'
-                          }`}
-                        >
-                          {preset.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <div className="flex items-center gap-3 pt-1">
-                    <label
-                      htmlFor="budgetAmount"
-                      className="text-xs font-medium text-slate-600 whitespace-nowrap"
-                    >
-                      Exact Monthly Budget (₹):
-                    </label>
-                    <input
-                      id="budgetAmount"
-                      type="number"
-                      min={0}
-                      step={1}
-                      value={inputs.budgetAmount}
-                      onChange={(e) =>
-                        setInputs({
-                          ...inputs,
-                          budgetPreset: 'Custom Budget',
-                          budgetAmount: Math.max(0, Number(e.target.value) || 0),
-                        })
-                      }
-                      className="w-36 rounded-xl border border-slate-200 bg-[#F8FAFC] px-3 py-2 font-mono text-sm text-[#172554] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#6366F1] focus:bg-white"
-                    />
-                  </div>
-                  {validationErrors.budgetAmount && (
-                    <p className="text-xs text-red-600">{validationErrors.budgetAmount}</p>
-                  )}
-                </div>
-
-                {/* E. Marketing Platforms */}
-                <div className="lg:col-span-4 space-y-3">
-                  <h4 className="font-display text-base font-bold text-[#172554]">
-                    E. Marketing Platforms
-                  </h4>
-                  <div className="grid grid-cols-2 gap-2">
-                    {PLATFORM_OPTIONS.map((platform) => {
-                      const selected = inputs.platforms.includes(platform);
-                      return (
-                        <button
-                          key={platform}
-                          type="button"
-                          onClick={() => togglePlatform(platform)}
-                          className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border transition-colors cursor-pointer ${
-                            selected
-                              ? 'bg-[#172554] text-white border-[#172554]'
-                              : 'bg-[#F8FAFC] text-[#1E293B] border-slate-200 hover:border-[#6366F1]'
-                          }`}
-                        >
-                          {selected && <Check className="w-3 h-3 text-[#8B8CF6]" />}
-                          {platform}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  {validationErrors.platforms && (
-                    <p className="text-xs text-red-600">{validationErrors.platforms}</p>
-                  )}
-                </div>
-
-                {/* F. Available Time */}
-                <div className="lg:col-span-3 space-y-3">
-                  <h4 className="font-display text-base font-bold text-[#172554]">
-                    F. Available Time
-                  </h4>
-                  <div className="space-y-2">
-                    {TIME_OPTIONS.map((time) => {
-                      const active = inputs.availableTime === time;
-                      return (
-                        <button
-                          key={time}
-                          type="button"
-                          onClick={() => setInputs({ ...inputs, availableTime: time })}
-                          className={`w-full text-left px-3.5 py-2 text-xs font-semibold rounded-xl border transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-[#6366F1] text-white border-[#6366F1]'
-                              : 'bg-[#F8FAFC] text-[#1E293B] border-slate-200 hover:border-[#6366F1]'
-                          }`}
-                        >
-                          {time}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-
-              {/* Error Banner */}
-              {apiError && (
-                <div
-                  role="alert"
-                  className="rounded-xl border border-red-200 bg-red-50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                >
-                  <div className="flex items-start gap-3">
-                    <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
-                    <div className="space-y-1">
-                      <div className="text-sm font-semibold text-red-900">
-                        Could Not Complete Live AI Request
-                      </div>
-                      <p className="text-xs text-red-700">{apiError}</p>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                      <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        Saved Profile Active
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{inputs.businessType}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{inputs.businessLocation}</span>
+                      {strategyUpdatedAt && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono tabular-nums">
+                            Updated {new Date(strategyUpdatedAt).toLocaleDateString()}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                    <div className="font-display text-lg font-bold text-[#172554]">
+                      {inputs.businessName} — {inputs.productOrService}
+                    </div>
+                    <div className="text-xs text-slate-600 flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <span className="font-mono font-semibold text-[#172554] tabular-nums">
+                        Budget: ₹{inputs.budgetAmount.toLocaleString('en-IN')}/mo
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>Time: {inputs.availableTime}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>Platforms: {inputs.platforms.join(', ')}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>Goals: {inputs.goals.join(', ')}</span>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    disabled={isGenerating}
-                    onClick={() => generateStrategy(false)}
-                    className="px-4 py-2 text-xs font-semibold text-white bg-[#172554] hover:bg-[#6366F1] rounded-lg whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
-                  >
-                    Retry
-                  </button>
+
+                  <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => onTabChange('profile')}
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-[#172554] bg-[#F8FAFC] hover:bg-slate-100 border border-slate-200 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5 text-[#6366F1]" />
+                      Edit Business Details
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isGenerating}
+                      onClick={() => generateStrategy(demoMode, false)}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 text-xs sm:text-sm font-semibold text-white bg-[#172554] hover:bg-[#6366F1] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                    >
+                      <Sparkles className="w-4 h-4 text-[#8B8CF6]" />
+                      {isGenerating
+                        ? 'Generating Plan...'
+                        : strategy
+                        ? 'Generate Fresh Week Plan'
+                        : 'Generate My Marketing Strategy ✨'}
+                    </button>
+                  </div>
                 </div>
-              )}
 
-              {/* Submit CTA */}
-              <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-4">
-                <p className="text-xs text-slate-500">
-                  {demoMode
-                    ? 'Demo Mode selected — generates a sample plan tailored to your inputs.'
-                    : 'Generates a complete 8-part marketing strategy and 7-day execution table.'}
-                </p>
+                {apiError && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-red-200 bg-red-50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                  >
+                    <div className="flex items-start gap-3">
+                      <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+                      <div className="space-y-1">
+                        <div className="text-sm font-semibold text-red-900">
+                          Could Not Complete Live AI Request
+                        </div>
+                        <p className="text-xs text-red-700">{apiError}</p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isGenerating}
+                      onClick={() => generateStrategy(false, false)}
+                      className="px-4 py-2 text-xs font-semibold text-white bg-[#172554] hover:bg-[#6366F1] rounded-lg whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                )}
 
-                <button
-                  type="submit"
-                  disabled={isGenerating}
-                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-8 py-4 text-base font-semibold text-white bg-[#172554] hover:bg-[#6366F1] rounded-xl shadow-sm transition-colors cursor-pointer disabled:opacity-60"
-                >
-                  <Sparkles className="w-4 h-4 text-[#8B8CF6]" />
-                  {isGenerating
-                    ? 'Building Your Strategy...'
-                    : 'Generate My Marketing Strategy ✨'}
-                </button>
-              </div>
-            </form>
+                {!isGenerating && !strategy && (
+                  <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-4">
+                    <Sparkles className="w-8 h-8 text-[#6366F1] mx-auto" />
+                    <div className="space-y-1 max-w-md mx-auto">
+                      <h3 className="font-display text-lg font-bold text-[#172554]">
+                        Ready to Generate Your Strategy
+                      </h3>
+                      <p className="text-sm text-slate-600">
+                        Your business profile for {inputs.businessName} is saved. Click below to
+                        generate your personalised 8-part marketing strategy without re-entering any
+                        details.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isGenerating}
+                      onClick={() => generateStrategy(false, false)}
+                      className="inline-flex items-center gap-2 px-6 py-3 text-sm font-semibold text-white bg-[#172554] hover:bg-[#6366F1] rounded-xl transition-colors cursor-pointer"
+                    >
+                      <Sparkles className="w-4 h-4 text-[#8B8CF6]" />
+                      Generate My Marketing Strategy ✨
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
 
             {/* Loading State Skeleton */}
             {isGenerating && (
@@ -856,28 +564,66 @@ export function AssistantWorkspace({
                   driveSaveError={driveSaveError}
                   driveConnected={Boolean(driveToken)}
                   onSaveToDrive={handleSaveStrategyToDrive}
-                  onRegenerate={() => generateStrategy(demoMode)}
+                  onRegenerate={() => generateStrategy(demoMode, false)}
                   onRefine={refineStrategy}
                   onUpdateStrategy={setStrategy}
-                  onJumpToAudienceInput={() =>
-                    audienceRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-                  }
+                  onJumpToAudienceInput={handleJumpToAudienceInProfile}
                 />
               )}
             </div>
           </div>
-        ) : activeTab === 'chat' ? (
-          /* Workspace Tab 2: AI Marketing Chat */
+        )}
+
+        {/* Tab 2: Separate Business Profile Part (Only for future edits/changes) */}
+        {activeTab === 'profile' && (
+          <div className="space-y-4">
+            {profileNotice && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-900 flex items-center justify-between gap-3">
+                <span className="font-medium">{profileNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => onTabChange('builder')}
+                  className="font-semibold underline whitespace-nowrap cursor-pointer"
+                >
+                  Back to Strategy &amp; Plan
+                </button>
+              </div>
+            )}
+
+            <BusinessProfileForm
+              mode="edit"
+              inputs={inputs}
+              onChange={(next) => {
+                setProfileNotice(null);
+                setInputs(next);
+              }}
+              isBusy={isGenerating}
+              apiError={apiError}
+              importedBriefName={importedBriefName}
+              audienceSectionRef={audienceRef}
+              onOpenDriveImport={() => onTabChange('drive')}
+              onSaveProfileOnly={handleSaveProfileOnly}
+              onSubmitGenerate={() => generateStrategy(false, true)}
+              onResetWorkspace={handleResetWorkspace}
+            />
+          </div>
+        )}
+
+        {/* Tab 3: AI Chat Assistant */}
+        {activeTab === 'chat' && (
           <MarketingChat
             inputs={inputs}
             currentStrategy={strategy}
             demoMode={demoMode}
+            messages={chatMessages}
+            onMessagesChange={setChatMessages}
             externalPrompt={queuedChatPrompt}
             onConsumeExternalPrompt={onConsumeQueuedPrompt}
-            onEnableDemoMode={() => setDemoMode(true)}
           />
-        ) : (
-          /* Workspace Tab 3: Google Drive */
+        )}
+
+        {/* Tab 4: Google Drive */}
+        {activeTab === 'drive' && (
           <GoogleDrivePanel
             driveUser={driveUser}
             driveToken={driveToken}
@@ -893,7 +639,7 @@ export function AssistantWorkspace({
                 businessDescription: briefText,
               }));
               setImportedBriefName(fileName);
-              onTabChange('builder');
+              onTabChange(hasSavedProfile ? 'profile' : 'builder');
             }}
           />
         )}

@@ -1,12 +1,12 @@
 import { useState } from 'react';
-import { AssistantWorkspace } from './components/AssistantWorkspace';
+import { AssistantWorkspace, WorkspaceTab } from './components/AssistantWorkspace';
 import { BenefitsAndFooter } from './components/BenefitsAndFooter';
 import { HeroSection } from './components/HeroSection';
 import { LandingSections } from './components/LandingSections';
 import { Navbar } from './components/Navbar';
 
 export default function App() {
-  const [assistantTab, setAssistantTab] = useState<'builder' | 'chat' | 'drive'>('builder');
+  const [assistantTab, setAssistantTab] = useState<WorkspaceTab>('builder');
   const [queuedChatPrompt, setQueuedChatPrompt] = useState<string | null>(null);
 
   const scrollToSection = (sectionId: string) => {
